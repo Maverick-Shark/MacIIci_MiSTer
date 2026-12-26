@@ -56,6 +56,25 @@ foreach group {addr din mask} {
         [get_registers "$base|ch96_psram:phy|psram:*|*"] 12.0
 }
 check_delay reply [get_registers "$mem|reply\[*\]"] [get_registers "$mem|rdata\[*\]"] 35.0
+
+# clk_k launches at 0 and 40 ns. phi2 enables the 50 MHz receiver at
+# 20 ns. Confirm both analyses still time the address bus, including hold.
+set src [get_registers {*|tg68k:cpu|TG68KdotC_Kernel:kernel|memaddr_delta_regb[*]}]
+set dst [get_registers {*|tg68k:cpu|cyc_la[*]}]
+foreach {mode launch latch} {-setup 0 20 -hold 40 20} {
+    set paths [get_timing_paths $mode -from $src -to $dst -npaths 1]
+    if {![get_collection_size $paths]} {
+        puts "MISSING CPU $mode path"
+        incr errors
+    }
+    foreach_in_collection path $paths {
+        set l [get_path_info $path -launch_time]
+        set c [get_path_info $path -latch_time]
+        set slack [get_path_info $path -slack]
+        puts "CPU $mode launch $l ns latch $c ns slack $slack ns"
+        if {$l != $launch || $c != $latch || $slack < 0} {incr errors}
+    }
+}
 project_close
 if {$errors} {qexit -error}
 puts "PASS Mac IIci memory synchronizers and held data paths"

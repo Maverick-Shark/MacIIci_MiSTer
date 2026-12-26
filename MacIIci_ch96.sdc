@@ -7,6 +7,19 @@ if {[info exists ::TimeQuestInfo(nameofexecutable)] && $::TimeQuestInfo(nameofex
 }
 set_false_path -hold -from [get_registers {*|tg68k:cpu|kk_din[*]}] -to [get_registers {*|tg68k:cpu|din_r[*]}]
 set_false_path -hold -from [get_registers {*|tg68k:cpu|kb_*}] -to [get_registers {*|iici_mdu:mdu|q_*}]
+
+# TG68KdotC_Kernel updates memaddr_delta_regb on clk_k (0, 40, ... ns).
+# In tg68k.v the logical address enters cyc_la only under phi2. The
+# tk ^ tk_q divider in MacIIci.sv selects the intervening clk_sys rising
+# edge (20, 60, ... ns). Check setup from 0 to 20 ns and hold from the
+# 20 ns capture to the next launch at 40 ns. Leave the fitter targeting
+# the stricter coincident edges. Never relax the enable or divider.
+if {![info exists ::TimeQuestInfo(nameofexecutable)] || $::TimeQuestInfo(nameofexecutable) ne "quartus_fit"} {
+  set_multicycle_path -hold -end 1 \
+    -from [get_registers {*|tg68k:cpu|TG68KdotC_Kernel:kernel|memaddr_delta_regb[*]}] \
+    -to [get_registers {*|tg68k:cpu|cyc_la[*]}]
+}
+
 set fpu_apu  [get_keepers {*|se30_fpu_apu:apu|*}]
 set fpu_p0   [get_keepers {*|se30_fpu_apu:apu|altsyncram:urom_rtl_0|* *|se30_fpu_apu:apu|altsyncram:entry_rtl_0|* *|se30_fpu_apu:apu|ua[*] *|se30_fpu_apu:apu|abort_l}]
 set fpu_apu1 [remove_from_collection $fpu_apu $fpu_p0]
