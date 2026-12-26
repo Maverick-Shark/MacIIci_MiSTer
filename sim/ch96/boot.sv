@@ -25,7 +25,8 @@ module dcfifo #(parameter lpm_width=83,lpm_numwords=128,lpm_widthu=7,
     end
     always @(posedge rdclk) if(aclr) r<=0; else if(rdreq) r<=r+1;
     assign q=data_q[r[6:0]];
-    assign wrfull=(w-r)==128;
+    // Equal offsets in different laps mean full, including a wrapped write pointer.
+    assign wrfull=(w[6:0]==r[6:0]) && (w[7]!=r[7]);
     assign rdempty=w==r;
 endmodule
 module ch96_psram (
