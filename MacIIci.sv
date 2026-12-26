@@ -24,7 +24,12 @@
 
 module emu
 (
-	`include "sys/emu_ports.vh"
+`ifdef MISTER_CHAMELEON96
+    output IICI_PORTRAIT,
+    `include "template/sys/emu_ports.vh"
+`else
+    `include "sys/emu_ports.vh"
+`endif
 );
 
 assign ADC_BUS  = 'Z;
@@ -148,7 +153,10 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(6)) hps_io
 	.buttons(buttons),
 	.status(status),
 	.status_menumask(menumask),
-	.sdram_sz(sdram_sz),
+    .sdram_sz(sdram_sz),
+`ifdef MISTER_CHAMELEON96
+    .ioctl_upload_req(1'b0),
+`endif
 	.ps2_key(ps2_key),
 	.ps2_mouse(ps2_mouse),
 	.TIMESTAMP(TIMESTAMP),
@@ -220,7 +228,9 @@ iicx_power iicx_power
 );
 
 reg rom_loaded = 0;
+`ifndef MISTER_CHAMELEON96
 always @(posedge clk_sys) if (ioctl_download && ioctl_index[7:0] == 8'h00) rom_loaded <= 1'b1;
+`endif
 
 wire sdram_ready, pram_ready, pram_restart;
 reg [15:0] rst_cnt = '1;
@@ -234,7 +244,11 @@ always @(posedge clk_sys) begin
 end
 
 // the SIMMs and the monitor change only while the machine is held
+`ifdef MISTER_CHAMELEON96
+wire big = 1'b1; // bank B is the dual APS6404L add-on
+`else
 wire        big = sdram_sz[15] && (sdram_sz[1:0] >= 2'd2);   // a 64 or 128 MB module: bank B fits
+`endif
 assign      menumask = {13'd0, !status[12], big, !big};   // bit 2: the 640 x 480 monitor chosen - rotation greyed out
 reg   [1:0] bank_a = 2'd3, bank_b = 2'd0;
 reg         portrait = 0;
@@ -286,6 +300,31 @@ reg  [23:0] dl_addr;
 reg  [15:0] dl_data;
 wire        dl_ack;
 assign ioctl_wait = dl_req;
+`ifdef MISTER_CHAMELEON96
+// Keep the machine in reset until all 512 KiB have reached DDR.
+reg [18:0] rom_words = 0;
+reg rom_bad = 0;
+always @(posedge clk_sys) begin
+    if ((!ioctl_download || !boot0) && !dl_req) begin
+        rom_words <= 0;
+        rom_bad <= 0;
+    end
+    if (ioctl_download && boot0 && ioctl_wr) begin
+        rom_loaded <= 0;
+        if (rom_words[18] || ioctl_addr != {8'd0,rom_words[17:0],1'b0})
+            rom_bad <= 1;
+        else if (!rom_bad) begin
+            dl_req <= 1;
+            dl_addr <= {6'b110000,ioctl_addr[18:1]};
+            dl_data <= {ioctl_dout[7:0],ioctl_dout[15:8]};
+        end
+    end else if (dl_req && dl_ack) begin
+        dl_req <= 0;
+        rom_words <= rom_words + 1'd1;
+        if (&rom_words[17:0] && !rom_bad) rom_loaded <= 1;
+    end
+end
+`else
 always @(posedge clk_sys) begin
 	if (ioctl_wr && ioctl_download && boot0) begin
 		dl_req  <= 1;
@@ -293,6 +332,8 @@ always @(posedge clk_sys) begin
 		dl_data <= {ioctl_dout[7:0], ioctl_dout[15:8]};
 	end else if (dl_req && dl_ack) dl_req <= 0;
 end
+
+`endif
 
 ///////////////////////   THE FLOPPY   ///////////////////////////
 // the internal drive: the image at word $800000, the encoder, the decoder and the SD writer
@@ -400,6 +441,9 @@ wire [24:0] mem_addr, v_addr;
 wire  [3:0] mem_be;
 wire [31:0] mem_wdata, mem_rdata, v_rdata;
 
+`ifdef MISTER_CHAMELEON96
+    `include "rtl/ch96/iici_ports.vh"
+`else
 iici_sdram sdram
 (
 	.clk(clk_mem), .clk_sdc(clk_sdc), .clk_capa(clk_capa), .clk_capb(clk_capb), .phi(phi), .reset_n(pll_locked),
@@ -414,6 +458,8 @@ iici_sdram sdram
 	.sd_dqm({SDRAM_DQMH, SDRAM_DQML}), .sd_cs_n(SDRAM_nCS), .sd_ras_n(SDRAM_nRAS),
 	.sd_cas_n(SDRAM_nCAS), .sd_we_n(SDRAM_nWE)
 );
+
+`endif
 
 ///////////////////////   THE MACHINE   //////////////////////////
 
@@ -507,10 +553,20 @@ iici_rotate rotate (
 	.clk(clk_vid), .ce(ce_pix), .de(vga_de), .vblank(vblank), .grey(VGA_B),
 	.enable_in(rotated), .cw_in(status[16:15] == 2'd1),
 	.FB_EN(FB_EN), .FB_FORMAT(FB_FORMAT), .FB_WIDTH(FB_WIDTH), .FB_HEIGHT(FB_HEIGHT),
-	.FB_BASE(FB_BASE), .FB_STRIDE(FB_STRIDE), .FB_VBL(FB_VBL), .FB_LL(FB_LL),
+`ifdef MISTER_CHAMELEON96
+    .FB_BASE(old_fb_base),
+`else
+    .FB_BASE(FB_BASE),
+`endif
+    .FB_STRIDE(FB_STRIDE), .FB_VBL(FB_VBL), .FB_LL(FB_LL),
 	.FB_PAL_CLK(FB_PAL_CLK), .FB_PAL_ADDR(FB_PAL_ADDR), .FB_PAL_DOUT(FB_PAL_DOUT), .FB_PAL_WR(FB_PAL_WR),
-	.DDRAM_CLK(DDRAM_CLK), .DDRAM_BUSY(DDRAM_BUSY), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR),
+`ifdef MISTER_CHAMELEON96
+    .DDRAM_CLK(), .DDRAM_BUSY(rot_busy), .DDRAM_BURSTCNT(), .DDRAM_ADDR(old_rot_addr),
+    .DDRAM_DIN(rot_din), .DDRAM_BE(), .DDRAM_WE(rot_we), .DDRAM_RD(),
+`else
+    .DDRAM_CLK(DDRAM_CLK), .DDRAM_BUSY(DDRAM_BUSY), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR),
 	.DDRAM_DIN(DDRAM_DIN), .DDRAM_BE(DDRAM_BE), .DDRAM_WE(DDRAM_WE), .DDRAM_RD(DDRAM_RD),
+`endif
 	.overrun()
 );
 

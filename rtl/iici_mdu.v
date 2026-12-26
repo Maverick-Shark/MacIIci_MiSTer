@@ -287,7 +287,13 @@ module iici_mdu #(
             // the first termination: due, and the data in (an empty bank
             // and a write need none)
             if (m_cnt >= m_due) begin
+`ifdef MISTER_CHAMELEON96
+              // A posted write can exceed one CPU cycle. Do not retire a
+              // second write until it has left the single holding register.
+              if (empty || (!cpu_rw_n && !m_hold && !q_go) || (cpu_rw_n && m_have != 0)) begin
+`else
               if (empty || !cpu_rw_n || (m_have != 0) || soon_l || m_soon) begin
+`endif
                 m_done <= 1; b_on <= 1; m_used <= 3'd1;
                 m_live <= !empty && cpu_rw_n && (m_have == 0);
                 m_din <= empty ? 32'hFFFFFFFF : (m_got == 0) ? m_rdata : m_buf[0];

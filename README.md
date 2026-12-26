@@ -1,3 +1,5 @@
+> **Chameleon96** — See [setup, memory map and build instructions](CH96.md) for this branch.
+
 # Macintosh IIci for the [MiSTer Board](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
 
 > **This repository is archived. The Macintosh IIci core now lives in

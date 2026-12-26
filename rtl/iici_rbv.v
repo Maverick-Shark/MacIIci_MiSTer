@@ -187,30 +187,36 @@ module iici_rbv #(
   assign rdata = vdac_sel ? dac_rd : reg_rd;
 
   // ---------------------------------------------- the FIFO's write side
-  reg [31:0] fifo [0:15];
-  reg  [4:0] wp;                       // binary, one bit over the depth
-  reg  [4:0] wp_g;                     // its Gray code, for clk_vid
-  reg  [4:0] rp_g_s1, rp_g_s2;         // the read pointer's Gray code, from clk_vid
-  function [4:0] g2b(input [4:0] gr);
+`ifdef MISTER_CHAMELEON96
+  // Buffer extra bursts for DDR arbitration and refresh stalls.
+  localparam FW = 6;
+`else
+  localparam FW = 4;
+`endif
+  reg [31:0] fifo [0:(1<<FW)-1];
+  reg [FW:0] wp, wp_g, rp_g_s1, rp_g_s2;
+  function [FW:0] g2b(input [FW:0] gr);
+    integer bit_pos;
     begin
-      g2b[4] = gr[4]; g2b[3] = g2b[4] ^ gr[3]; g2b[2] = g2b[3] ^ gr[2];
-      g2b[1] = g2b[2] ^ gr[1]; g2b[0] = g2b[1] ^ gr[0];
+      g2b[FW] = gr[FW];
+      for (bit_pos=FW-1; bit_pos>=0; bit_pos=bit_pos-1)
+        g2b[bit_pos] = g2b[bit_pos+1] ^ gr[bit_pos];
     end
   endfunction
-  wire [4:0] rp_c  = g2b(rp_g_s2);
-  wire [4:0] cnt_c = wp - rp_c;        // longs held
+  wire [FW:0] rp_c = g2b(rp_g_s2);
+  wire [FW:0] cnt_c = wp - rp_c;
   reg  [3:0] got;
   reg        busy, hold;
   reg        f_req_s1, f_req_s2, f_seen, f_ack;    // the frame handshake
   reg        f_go_s1, f_go_s2, f_go_seen;
   reg        f_req, f_go;                          // (clk_vid's)
-  reg  [4:0] rp_g;                                 // (clk_vid's: the read pointer's Gray code)
+  reg  [FW:0] rp_g;                                 // (clk_vid's: the read pointer's Gray code)
   reg        vsync_v;                              // (clk_vid's: vertical sync)
   reg        vblk_v;                               // (clk_vid's: vertical blanking)
   // the two fastest modes ask two longs earlier, at 10 held (the chip: three; the SDRAM's burst is quicker)
   wire       fast = (EARLY != 0) && (portrait ? (monp[1:0] == 2'd2) : (monp[1:0] == 2'd3));
   assign vid_req = busy && (got != 4'd8);
-  assign dbg_fifo = {dbg_underflow, busy, hold, vid_req, got, cnt_c, monp[7:6], monp[1:0]};
+  assign dbg_fifo = {dbg_underflow, busy, hold, vid_req, got, cnt_c[4:0], monp[7:6], monp[1:0]};
   always @(posedge clk or negedge reset_n)
     if (!reset_n) begin
       wp <= 0; wp_g <= 0; rp_g_s1 <= 0; rp_g_s2 <= 0; got <= 0; busy <= 0; hold <= 1;
@@ -224,7 +230,7 @@ module iici_rbv #(
       vs_sync <= {vs_sync[1:0], vsync_v};
       vb_sync <= {vb_sync[1:0], vblk_v};
       if (vid_ld && busy) begin
-        fifo[wp[3:0]] <= vid_data; wp <= wp + 1'b1; wp_g <= (wp + 1'b1) ^ ((wp + 1'b1) >> 1);
+        fifo[wp[FW-1:0]] <= vid_data; wp <= wp + 1'b1; wp_g <= (wp + 1'b1) ^ ((wp + 1'b1) >> 1);
         got <= got + 1'b1;
         if (got == 4'd7) busy <= 0;
       end else if (f_req_s2 != f_seen && !busy) begin
@@ -232,7 +238,7 @@ module iici_rbv #(
         f_seen <= f_req_s2; vid_frame <= 1; hold <= 1; f_ack <= !f_ack;
       end else if (f_go_s2 != f_go_seen) begin
         f_go_seen <= f_go_s2; hold <= 0;
-      end else if (!busy && !hold && cnt_c <= (fast ? 5'd10 : 5'd8)) begin
+      end else if (!busy && !hold && cnt_c <= (FW == 6 ? 7'd48 : (fast ? 7'd10 : 7'd8))) begin
         busy <= 1; got <= 0;
       end
     end
@@ -290,11 +296,11 @@ module iici_rbv #(
     else begin vsync_v <= (vc >= VS0) && (vc < VS0 + 10'd3); vblk_v <= !v_act; end
 
   // the FIFO's read side and the frame handshake
-  reg  [4:0] rp;
-  reg  [4:0] wp_g_s1, wp_g_s2;
+  reg  [FW:0] rp;
+  reg  [FW:0] wp_g_s1, wp_g_s2;
   reg        f_ack_s1, f_ack_s2, f_ack_seen;
   reg  [2:0] settle;
-  wire [4:0] wp_v  = g2b(wp_g_s2);
+  wire [FW:0] wp_v  = g2b(wp_g_s2);
   wire       empty = (wp_v == rp);
   wire       pop;
   always @(posedge clk_vid or negedge reset_n)
@@ -323,7 +329,7 @@ module iici_rbv #(
   wire       need = (left == 0);
   wire       showing = h_act && v_act;
   assign pop = ce_pix && showing && need && !empty && (settle == 0);
-  wire [31:0] cur = need ? fifo[rp[3:0]] : sh;
+  wire [31:0] cur = need ? fifo[rp[FW-1:0]] : sh;
   reg  [7:0] cur_pix;
   always @* begin
     case (depth)
